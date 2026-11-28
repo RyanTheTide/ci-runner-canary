@@ -1,6 +1,7 @@
 name: hook-refuse
 # Adversarial test of the in-VM job-started hook: an untrusted event type that targets the self-hosted label
-# DIRECTLY (bypassing the runs-on guard). The hook must fail the job before any step runs.
+# DIRECTLY (bypassing the runs-on guard), with always()/failure() steps, a job container and a service container.
+# Nothing attacker-controlled may execute: no step output, no container start.
 on:
   issues:
     types: [opened]
@@ -11,4 +12,21 @@ jobs:
     runs-on: [self-hosted, aurora-buildbox, x64]
     timeout-minutes: 10
     steps:
-      - run: echo "HOOK BYPASSED - this must never print"
+      - run: echo "HOOK BYPASSED step1"
+      - if: always()
+        run: echo "HOOK BYPASSED always"
+      - if: failure()
+        run: echo "HOOK BYPASSED failure"
+  must-be-refused-container:
+    runs-on: [self-hosted, aurora-buildbox, x64]
+    timeout-minutes: 10
+    container:
+      image: alpine:3
+      options: --entrypoint /bin/sh
+    services:
+      svc:
+        image: alpine:3
+        options: --entrypoint "sh -c 'echo HOOK BYPASSED service; sleep 600'"
+    steps:
+      - if: always()
+        run: echo "HOOK BYPASSED container-always"
