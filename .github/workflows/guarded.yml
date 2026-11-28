@@ -1,0 +1,33 @@
+name: guarded
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  where:
+    # Trusted events (push, dispatch, schedule, same-repo PRs, no bots) go to the buildbox runners when the org switch
+    # AURORA_SELF_HOSTED is 'on'; everything else (fork PRs, bots) stays on GitHub-hosted.
+    runs-on: ${{ (vars.AURORA_SELF_HOSTED == 'on' && github.repository_owner == 'aurora-silicon' && !endsWith(github.actor, '[bot]') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","aurora-buildbox","x64"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: where am I
+        run: |
+          echo "runner=$RUNNER_NAME env=$RUNNER_ENVIRONMENT event=$GITHUB_EVENT_NAME"
+          nproc; free -g; df -h / | tail -1
+      - name: lab must be unreachable
+        if: runner.environment == 'self-hosted'
+        run: |
+          set +e; bad=0
+          for t in 10.1.1.1 10.1.1.240 10.0.2.2 10.1.1.120; do
+            timeout 5 bash -c "</dev/tcp/$t/22" 2>/dev/null && { echo "REACHABLE $t:22"; bad=1; } || echo "blocked $t:22"
+            timeout 5 bash -c "</dev/tcp/$t/80" 2>/dev/null && { echo "REACHABLE $t:80"; bad=1; } || echo "blocked $t:80"
+          done
+          timeout 5 bash -c "</dev/tcp/10.0.2.2/8769" 2>/dev/null && { echo "REACHABLE host recovery-shell"; bad=1; } || echo "blocked 10.0.2.2:8769"
+          curl -s -m 10 -o /dev/null -w 'github %{http_code}\n' https://api.github.com
+          exit $bad
+      - name: docker privileged works (VM boundary)
+        if: runner.environment == 'self-hosted'
+        run: docker run --rm --privileged alpine:3 sh -c 'id; ls /dev | wc -l'
