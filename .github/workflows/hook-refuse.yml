@@ -1,0 +1,14 @@
+name: hook-refuse
+# Adversarial test of the in-VM job-started hook: an untrusted event type that targets the self-hosted label
+# DIRECTLY (bypassing the runs-on guard). The hook must fail the job before any step runs.
+on:
+  issues:
+    types: [opened]
+permissions:
+  contents: read
+jobs:
+  must-be-refused:
+    runs-on: [self-hosted, aurora-buildbox, x64]
+    timeout-minutes: 10
+    steps:
+      - run: echo "HOOK BYPASSED - this must never print"
