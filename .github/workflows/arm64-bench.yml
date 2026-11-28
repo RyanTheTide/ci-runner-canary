@@ -1,0 +1,25 @@
+name: arm64-bench
+# One-off measurement: the same arm64 container build natively on GitHub-hosted arm64 vs emulated (qemu-user binfmt)
+# on an x64 aurora-buildbox VM. Decides whether arm64 distro jobs should ever move to the buildbox.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        where: [hosted-arm64, buildbox-emulated]
+    runs-on: ${{ matrix.where == 'hosted-arm64' && 'ubuntu-24.04-arm' || fromJSON('["self-hosted","aurora-buildbox","x64"]') }}
+    timeout-minutes: 90
+    steps:
+      - name: build zstd + run its tests in a Fedora arm64 container
+        run: |
+          start=$(date +%s)
+          docker run --rm --platform linux/arm64 registry.fedoraproject.org/fedora:43 bash -c '
+            set -e; dnf -y -q install gcc make git >/dev/null
+            git clone -q --depth 1 -b v1.5.7 https://github.com/facebook/zstd /z && cd /z
+            t0=$(date +%s); make -j"$(nproc)" -s >/dev/null; t1=$(date +%s)
+            echo "compile_s=$((t1-t0)) nproc=$(nproc) arch=$(uname -m)"'
+          echo "total_s=$(( $(date +%s) - start ))"

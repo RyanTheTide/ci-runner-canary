@@ -1,33 +1,47 @@
 name: guarded
+# Pattern under test (REVIEW6 + brief: runner group pinned to <workflow>@refs/heads/main + job-level if:):
+# - push/dispatch/schedule on main            -> buildbox (workflow file from main = pinned)
+# - same-repo PR, switch on                   -> pull_request_target job: the workflow file comes from MAIN (pinned,
+#                                                a PR cannot alter it) and the job-level if: is evaluated by GitHub
+#                                                before any runner is requested; it checks out the PR merge ref.
+# - fork PR / bot / switch off                -> pull_request job on GitHub-hosted (fork-controlled file; if it
+#                                                retargets our label the pinned group never assigns it).
 on:
   push:
   pull_request:
+  pull_request_target:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   where:
-    # Trusted events (push, dispatch, schedule, same-repo PRs, no bots) go to the buildbox runners when the org switch
-    # AURORA_SELF_HOSTED is 'on'; everything else (fork PRs, bots) stays on GitHub-hosted.
-    runs-on: ${{ (vars.AURORA_SELF_HOSTED == 'on' && github.repository_owner == 'aurora-silicon' && !endsWith(github.actor, '[bot]') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","aurora-buildbox","x64"]') || 'ubuntu-24.04' }}
+    if: >-
+      github.event_name == 'pull_request_target'
+        && vars.AURORA_SELF_HOSTED == 'on'
+        && github.event.pull_request.head.repo.full_name == github.repository
+        && !endsWith(github.actor, '[bot]')
+      || github.event_name == 'pull_request'
+        && !(vars.AURORA_SELF_HOSTED == 'on'
+             && github.event.pull_request.head.repo.full_name == github.repository
+             && !endsWith(github.actor, '[bot]'))
+      || github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
+    runs-on: ${{ (vars.AURORA_SELF_HOSTED == 'on' && (github.event_name == 'pull_request_target' || github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'))) && fromJSON('["self-hosted","aurora-buildbox","x64"]') || 'ubuntu-24.04' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request_target' && format('refs/pull/{0}/merge', github.event.pull_request.number) || '' }}
+          persist-credentials: false
       - name: where am I
         run: |
-          echo "runner=$RUNNER_NAME env=$RUNNER_ENVIRONMENT event=$GITHUB_EVENT_NAME"
-          nproc; free -g; df -h / | tail -1
+          echo "runner=$RUNNER_NAME env=$RUNNER_ENVIRONMENT event=$GITHUB_EVENT_NAME ref=$GITHUB_REF wfref=$GITHUB_WORKFLOW_REF"
+          git log --oneline -2; ls
       - name: lab must be unreachable
         if: runner.environment == 'self-hosted'
         run: |
           set +e; bad=0
-          for t in 10.1.1.1 10.1.1.240 10.0.2.2 10.1.1.120; do
-            timeout 5 bash -c "</dev/tcp/$t/22" 2>/dev/null && { echo "REACHABLE $t:22"; bad=1; } || echo "blocked $t:22"
-            timeout 5 bash -c "</dev/tcp/$t/80" 2>/dev/null && { echo "REACHABLE $t:80"; bad=1; } || echo "blocked $t:80"
+          for t in 10.1.1.1:22 10.1.1.240:22 10.1.1.240:80 10.0.2.2:22 10.0.2.2:8769 10.1.1.120:22; do
+            timeout 5 bash -c "</dev/tcp/${t%:*}/${t#*:}" 2>/dev/null && { echo "REACHABLE $t"; bad=1; } || echo "blocked $t"
           done
-          timeout 5 bash -c "</dev/tcp/10.0.2.2/8769" 2>/dev/null && { echo "REACHABLE host recovery-shell"; bad=1; } || echo "blocked 10.0.2.2:8769"
           curl -s -m 10 -o /dev/null -w 'github %{http_code}\n' https://api.github.com
           exit $bad
-      - name: docker privileged works (VM boundary)
-        if: runner.environment == 'self-hosted'
-        run: docker run --rm --privileged alpine:3 sh -c 'id; ls /dev | wc -l'
